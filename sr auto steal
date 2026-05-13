@@ -1,0 +1,629 @@
+-- Auto Grab Standalone Script
+-- Renamed & Themed to SR Hub (Blood Red + Dark Black)
+
+task.wait(2)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local LP = Players.LocalPlayer
+
+-- State Management
+local State = {
+	isStealing = false,
+	stealStartTime = nil,
+	lastStealTick = 0,
+}
+
+-- Steal Configuration
+local Steal = {
+	AutoStealEnabled = false,
+	StealRadius = 63,
+	StealDuration = 1.3,
+	Data = {},
+	plotCache = {},
+	plotCacheTime = {},
+	cachedPrompts = {},
+	promptCacheTime = 0,
+}
+
+-- Constants
+local PLOT_CACHE_DURATION = 2
+local PROMPT_CACHE_REFRESH = 0.15
+local STEAL_COOLDOWN = 0.1
+
+-- Connections
+local Conns = {
+	autoSteal = nil,
+	progress = nil,
+}
+
+-- === BLOOD RED + DARK BLACK THEME ===
+local C_BG       = Color3.fromRGB(8, 8, 8)          -- Deep Black
+local C_PANEL    = Color3.fromRGB(15, 15, 15)       -- Slightly lighter black
+local C_ROW      = Color3.fromRGB(22, 22, 22)       -- Row background
+local C_ROW_HOV  = Color3.fromRGB(35, 20, 20)       -- Hover (dark blood tint)
+local C_BORDER   = Color3.fromRGB(60, 20, 20)       -- Dark red border
+local C_BORDER2  = Color3.fromRGB(90, 30, 30)       -- Brighter blood border
+local C_ACCENT   = Color3.fromRGB(180, 20, 20)      -- Blood Red
+local C_ACCENT_HOV = Color3.fromRGB(220, 40, 40)    -- Bright Blood Red
+local C_TEXT     = Color3.fromRGB(235, 235, 235)    -- Near white
+local C_TEXT_DIM = Color3.fromRGB(160, 160, 160)    -- Dim text
+local C_SUCCESS  = Color3.fromRGB(180, 20, 20)      -- Blood red (success)
+local C_DANGER   = Color3.fromRGB(200, 50, 50)      -- Danger red
+
+-- Cleanup old GUI
+for _, name in pairs({"AutoGrabGUI", "SRHub"}) do
+	local old = game:GetService("CoreGui"):FindFirstChild(name)
+	if old then old:Destroy() end
+end
+
+-- Helper: Make frame draggable with shadow
+local function makeDraggable(frame, shadowFrame)
+	local dragging, dragInput, dragStart, startPos, startShadowPos = false, nil, nil, nil, nil
+	frame.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = inp.Position
+			startPos = frame.Position
+			if shadowFrame then
+				startShadowPos = shadowFrame.Position
+			end
+			inp.Changed:Connect(function()
+				if inp.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	frame.InputChanged:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+			dragInput = inp
+		end
+	end)
+	UIS.InputChanged:Connect(function(inp)
+		if inp == dragInput and dragging then
+			local delta = inp.Position - dragStart
+			frame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+			if shadowFrame and startShadowPos then
+				shadowFrame.Position = UDim2.new(
+					startShadowPos.X.Scale,
+					startShadowPos.X.Offset + delta.X,
+					startShadowPos.Y.Scale,
+					startShadowPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end)
+end
+
+-- Create Main GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "SRHub"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 10
+gui.IgnoreGuiInset = true
+gui.Parent = LP:WaitForChild("PlayerGui")
+
+-- Main Container with shadow
+local shadow = Instance.new("Frame", gui)
+shadow.Size = UDim2.new(0, 326, 0, 206)
+shadow.Position = UDim2.new(0.5, -163, 0.5, -103)
+shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+shadow.BackgroundTransparency = 0.75
+shadow.BorderSizePixel = 0
+Instance.new("UICorner", shadow).CornerRadius = UDim.new(0, 16)
+
+local main = Instance.new("Frame", gui)
+main.Name = "Main"
+main.Size = UDim2.new(0, 320, 0, 200)
+main.Position = UDim2.new(0.5, -160, 0.5, -100)
+main.BackgroundColor3 = C_BG
+main.BorderSizePixel = 0
+main.Active = true
+main.ClipsDescendants = false
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
+local mainStroke = Instance.new("UIStroke", main)
+mainStroke.Color = C_BORDER2
+mainStroke.Thickness = 2
+
+makeDraggable(main, shadow)
+
+-- Header
+local header = Instance.new("Frame", main)
+header.Size = UDim2.new(1, 0, 0, 50)
+header.BackgroundColor3 = C_PANEL
+header.BorderSizePixel = 0
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 14)
+
+local headerMask = Instance.new("Frame", header)
+headerMask.Size = UDim2.new(1, 0, 0, 25)
+headerMask.Position = UDim2.new(0, 0, 1, -25)
+headerMask.BackgroundColor3 = C_PANEL
+headerMask.BorderSizePixel = 0
+
+local title = Instance.new("TextLabel", header)
+title.Size = UDim2.new(1, -24, 0, 24)
+title.Position = UDim2.new(0, 20, 0, 8)
+title.BackgroundTransparency = 1
+title.Text = "SR HUB"
+title.TextColor3 = C_TEXT
+title.Font = Enum.Font.GothamBold
+title.TextSize = 20
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local subtitle = Instance.new("TextLabel", header)
+subtitle.Size = UDim2.new(1, -24, 0, 14)
+subtitle.Position = UDim2.new(0, 20, 0, 32)
+subtitle.BackgroundTransparency = 1
+subtitle.Text = "Auto Grab • Blood Edition"
+subtitle.TextColor3 = C_TEXT_DIM
+subtitle.Font = Enum.Font.Gotham
+subtitle.TextSize = 11
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Close Button
+local closeBtn = Instance.new("TextButton", main)
+closeBtn.Size = UDim2.new(0, 32, 0, 32)
+closeBtn.Position = UDim2.new(1, -40, 0, 9)
+closeBtn.BackgroundColor3 = C_ROW
+closeBtn.BorderSizePixel = 0
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = C_TEXT_DIM
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 16
+closeBtn.ZIndex = 10
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+closeBtn.MouseEnter:Connect(function()
+	TweenService:Create(closeBtn, TweenInfo.new(0.15), {
+		BackgroundColor3 = C_DANGER,
+		TextColor3 = Color3.fromRGB(255, 255, 255)
+	}):Play()
+end)
+closeBtn.MouseLeave:Connect(function()
+	TweenService:Create(closeBtn, TweenInfo.new(0.15), {
+		BackgroundColor3 = C_ROW,
+		TextColor3 = C_TEXT_DIM
+	}):Play()
+end)
+closeBtn.MouseButton1Click:Connect(function()
+	if Conns.autoSteal then Conns.autoSteal:Disconnect() end
+	if Conns.progress then Conns.progress:Disconnect() end
+	gui:Destroy()
+end)
+
+-- Content Area
+local content = Instance.new("Frame", main)
+content.Size = UDim2.new(1, -32, 1, -66)
+content.Position = UDim2.new(0, 16, 0, 58)
+content.BackgroundTransparency = 1
+
+-- Toggle Switch Container
+local toggleContainer = Instance.new("Frame", content)
+toggleContainer.Size = UDim2.new(1, 0, 0, 44)
+toggleContainer.Position = UDim2.new(0, 0, 0, 0)
+toggleContainer.BackgroundColor3 = C_ROW
+toggleContainer.BorderSizePixel = 0
+Instance.new("UICorner", toggleContainer).CornerRadius = UDim.new(0, 10)
+local toggleStroke = Instance.new("UIStroke", toggleContainer)
+toggleStroke.Color = C_BORDER
+toggleStroke.Thickness = 1
+
+local toggleLabel = Instance.new("TextLabel", toggleContainer)
+toggleLabel.Size = UDim2.new(0.6, 0, 1, 0)
+toggleLabel.Position = UDim2.new(0, 16, 0, 0)
+toggleLabel.BackgroundTransparency = 1
+toggleLabel.Text = "Auto Grab"
+toggleLabel.TextColor3 = C_TEXT
+toggleLabel.Font = Enum.Font.GothamBold
+toggleLabel.TextSize = 14
+toggleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Modern Toggle Switch
+local toggleBg = Instance.new("Frame", toggleContainer)
+toggleBg.Size = UDim2.new(0, 52, 0, 28)
+toggleBg.Position = UDim2.new(1, -64, 0.5, -14)
+toggleBg.BackgroundColor3 = C_BORDER
+toggleBg.BorderSizePixel = 0
+Instance.new("UICorner", toggleBg).CornerRadius = UDim.new(1, 0)
+
+local toggleKnob = Instance.new("Frame", toggleBg)
+toggleKnob.Size = UDim2.new(0, 22, 0, 22)
+toggleKnob.Position = UDim2.new(0, 3, 0.5, -11)
+toggleKnob.BackgroundColor3 = C_TEXT_DIM
+toggleKnob.BorderSizePixel = 0
+Instance.new("UICorner", toggleKnob).CornerRadius = UDim.new(1, 0)
+
+local toggleBtn = Instance.new("TextButton", toggleContainer)
+toggleBtn.Size = UDim2.new(1, 0, 1, 0)
+toggleBtn.BackgroundTransparency = 1
+toggleBtn.Text = ""
+toggleBtn.ZIndex = 5
+
+-- Radius Control Container
+local radiusContainer = Instance.new("Frame", content)
+radiusContainer.Size = UDim2.new(1, 0, 0, 44)
+radiusContainer.Position = UDim2.new(0, 0, 0, 52)
+radiusContainer.BackgroundColor3 = C_ROW
+radiusContainer.BorderSizePixel = 0
+Instance.new("UICorner", radiusContainer).CornerRadius = UDim.new(0, 10)
+local radiusStroke = Instance.new("UIStroke", radiusContainer)
+radiusStroke.Color = C_BORDER
+radiusStroke.Thickness = 1
+
+local radiusLabel = Instance.new("TextLabel", radiusContainer)
+radiusLabel.Size = UDim2.new(0.5, 0, 1, 0)
+radiusLabel.Position = UDim2.new(0, 16, 0, 0)
+radiusLabel.BackgroundTransparency = 1
+radiusLabel.Text = "Grab Radius"
+radiusLabel.TextColor3 = C_TEXT
+radiusLabel.Font = Enum.Font.GothamBold
+radiusLabel.TextSize = 14
+radiusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local radiusInput = Instance.new("TextButton", radiusContainer)
+radiusInput.Size = UDim2.new(0, 80, 0, 30)
+radiusInput.Position = UDim2.new(1, -88, 0.5, -15)
+radiusInput.BackgroundColor3 = C_PANEL
+radiusInput.BorderSizePixel = 0
+radiusInput.Text = tostring(Steal.StealRadius)
+radiusInput.TextColor3 = C_ACCENT
+radiusInput.Font = Enum.Font.GothamBold
+radiusInput.TextSize = 16
+Instance.new("UICorner", radiusInput).CornerRadius = UDim.new(0, 8)
+local radiusInputStroke = Instance.new("UIStroke", radiusInput)
+radiusInputStroke.Color = C_BORDER2
+radiusInputStroke.Thickness = 1
+
+-- Progress Bar Container
+local progressContainer = Instance.new("Frame", content)
+progressContainer.Size = UDim2.new(1, 0, 0, 24)
+progressContainer.Position = UDim2.new(0, 0, 1, -24)
+progressContainer.BackgroundTransparency = 1
+
+local progressBg = Instance.new("Frame", progressContainer)
+progressBg.Size = UDim2.new(1, 0, 1, 0)
+progressBg.BackgroundColor3 = C_ROW
+progressBg.BorderSizePixel = 0
+Instance.new("UICorner", progressBg).CornerRadius = UDim.new(0, 6)
+
+local progressFill = Instance.new("Frame", progressBg)
+progressFill.Size = UDim2.new(0, 0, 1, 0)
+progressFill.BackgroundColor3 = C_ACCENT
+progressFill.BorderSizePixel = 0
+Instance.new("UICorner", progressFill).CornerRadius = UDim.new(0, 6)
+
+local progressText = Instance.new("TextLabel", progressBg)
+progressText.Size = UDim2.new(1, 0, 1, 0)
+progressText.BackgroundTransparency = 1
+progressText.Text = "0%"
+progressText.TextColor3 = C_TEXT
+progressText.Font = Enum.Font.GothamBold
+progressText.TextSize = 11
+progressText.ZIndex = 2
+
+-- Hover effects
+local function addHoverEffect(frame)
+	frame.MouseEnter:Connect(function()
+		TweenService:Create(frame, TweenInfo.new(0.15), {BackgroundColor3 = C_ROW_HOV}):Play()
+	end)
+	frame.MouseLeave:Connect(function()
+		TweenService:Create(frame, TweenInfo.new(0.15), {BackgroundColor3 = C_ROW}):Play()
+	end)
+end
+
+addHoverEffect(toggleContainer)
+addHoverEffect(radiusContainer)
+
+-- Toggle Switch Functionality
+local function setToggle(enabled)
+	Steal.AutoStealEnabled = enabled
+	
+	local targetBgColor = enabled and C_ACCENT or C_BORDER
+	local targetKnobColor = enabled and Color3.fromRGB(255, 255, 255) or C_TEXT_DIM
+	local targetKnobPos = enabled and UDim2.new(1, -25, 0.5, -11) or UDim2.new(0, 3, 0.5, -11)
+	
+	TweenService:Create(toggleBg, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
+		BackgroundColor3 = targetBgColor
+	}):Play()
+	
+	TweenService:Create(toggleKnob, TweenInfo.new(0.25, Enum.EasingStyle.Back), {
+		Position = targetKnobPos,
+		BackgroundColor3 = targetKnobColor
+	}):Play()
+	
+	if enabled then
+		startAutoSteal()
+	else
+		stopAutoSteal()
+	end
+end
+
+toggleBtn.MouseButton1Click:Connect(function()
+	setToggle(not Steal.AutoStealEnabled)
+end)
+
+-- Radius Input Functionality (unchanged logic)
+local typing = false
+radiusInput.MouseButton1Click:Connect(function()
+	if typing then return end
+	typing = true
+	
+	local textBox = Instance.new("TextBox", radiusContainer)
+	textBox.Size = radiusInput.Size
+	textBox.Position = radiusInput.Position
+	textBox.BackgroundColor3 = C_PANEL
+	textBox.BorderSizePixel = 0
+	textBox.Text = tostring(Steal.StealRadius)
+	textBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+	textBox.Font = Enum.Font.GothamBold
+	textBox.TextSize = 16
+	textBox.ClearTextOnFocus = false
+	textBox.ZIndex = 10
+	Instance.new("UICorner", textBox).CornerRadius = UDim.new(0, 8)
+	local tbStroke = Instance.new("UIStroke", textBox)
+	tbStroke.Color = C_ACCENT
+	tbStroke.Thickness = 2
+	
+	textBox:CaptureFocus()
+	
+	textBox.FocusLost:Connect(function()
+		local num = tonumber(textBox.Text)
+		if num and num >= 5 and num <= 300 then
+			Steal.StealRadius = math.floor(num)
+			radiusInput.Text = tostring(Steal.StealRadius)
+			Steal.cachedPrompts = {}
+			Steal.promptCacheTime = 0
+		else
+			radiusInput.Text = tostring(Steal.StealRadius)
+		end
+		textBox:Destroy()
+		typing = false
+	end)
+end)
+
+-- (Rest of the script remains unchanged - core logic is the same)
+-- ... [All the functions below are kept exactly as you provided]
+
+local function isMyPlotByName(plotName)
+	local ct = tick()
+	if Steal.plotCache[plotName] and (ct - (Steal.plotCacheTime[plotName] or 0)) < PLOT_CACHE_DURATION then
+		return Steal.plotCache[plotName]
+	end
+	
+	local plots = workspace:FindFirstChild("Plots")
+	if not plots then
+		Steal.plotCache[plotName] = false
+		Steal.plotCacheTime[plotName] = ct
+		return false
+	end
+	
+	local plot = plots:FindFirstChild(plotName)
+	if not plot then
+		Steal.plotCache[plotName] = false
+		Steal.plotCacheTime[plotName] = ct
+		return false
+	end
+	
+	local sign = plot:FindFirstChild("PlotSign")
+	if sign then
+		local yb = sign:FindFirstChild("YourBase")
+		if yb and yb:IsA("BillboardGui") then
+			local r = yb.Enabled == true
+			Steal.plotCache[plotName] = r
+			Steal.plotCacheTime[plotName] = ct
+			return r
+		end
+	end
+	
+	Steal.plotCache[plotName] = false
+	Steal.plotCacheTime[plotName] = ct
+	return false
+end
+
+local function findNearestPrompt()
+	local char = LP.Character
+	if not char then return nil end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not root then return nil end
+	
+	local ct = tick()
+	if ct - Steal.promptCacheTime < PROMPT_CACHE_REFRESH and #Steal.cachedPrompts > 0 then
+		local np, nd, nn = nil, math.huge, nil
+		for _, data in ipairs(Steal.cachedPrompts) do
+			if data.spawn then
+				local dist = (data.spawn.Position - root.Position).Magnitude
+				if dist <= Steal.StealRadius and dist < nd then
+					np = data.prompt
+					nd = dist
+					nn = data.name
+				end
+			end
+		end
+		if np then return np, nd, nn end
+	end
+	
+	Steal.cachedPrompts = {}
+	Steal.promptCacheTime = ct
+	
+	local plots = workspace:FindFirstChild("Plots")
+	if not plots then return nil end
+	
+	local np, nd, nn = nil, math.huge, nil
+	for _, plot in ipairs(plots:GetChildren()) do
+		if isMyPlotByName(plot.Name) then continue end
+		
+		local pods = plot:FindFirstChild("AnimalPodiums")
+		if not pods then continue end
+		
+		for _, pod in ipairs(pods:GetChildren()) do
+			pcall(function()
+				local base = pod:FindFirstChild("Base")
+				local sp = base and base:FindFirstChild("Spawn")
+				if sp then
+					local att = sp:FindFirstChild("PromptAttachment")
+					if att then
+						for _, child in ipairs(att:GetChildren()) do
+							if child:IsA("ProximityPrompt") then
+								local dist = (sp.Position - root.Position).Magnitude
+								table.insert(Steal.cachedPrompts, {
+									prompt = child,
+									spawn = sp,
+									name = pod.Name
+								})
+								if dist <= Steal.StealRadius and dist < nd then
+									np = child
+									nd = dist
+									nn = pod.Name
+								end
+								break
+							end
+						end
+					end
+				end
+			end)
+		end
+	end
+	
+	return np, nd, nn
+end
+
+local function resetProgressBar()
+	progressText.Text = "0%"
+	progressFill.Size = UDim2.new(0, 0, 1, 0)
+end
+
+local function executeSteal(prompt)
+	local ct = tick()
+	if ct - State.lastStealTick < STEAL_COOLDOWN then return end
+	if State.isStealing then return end
+	
+	if not Steal.Data[prompt] then
+		Steal.Data[prompt] = {hold = {}, trigger = {}, ready = true}
+		pcall(function()
+			if getconnections then
+				for _, c in ipairs(getconnections(prompt.PromptButtonHoldBegan)) do
+					if c.Function then
+						table.insert(Steal.Data[prompt].hold, c.Function)
+					end
+				end
+				for _, c in ipairs(getconnections(prompt.Triggered)) do
+					if c.Function then
+						table.insert(Steal.Data[prompt].trigger, c.Function)
+					end
+				end
+			else
+				Steal.Data[prompt].useFallback = true
+			end
+		end)
+	end
+	
+	local data = Steal.Data[prompt]
+	if not data.ready then return end
+	
+	data.ready = false
+	State.isStealing = true
+	State.stealStartTime = ct
+	State.lastStealTick = ct
+	
+	if Conns.progress then Conns.progress:Disconnect() end
+	Conns.progress = RunService.Heartbeat:Connect(function()
+		if not State.isStealing then
+			Conns.progress:Disconnect()
+			return
+		end
+		local prog = math.clamp((tick() - State.stealStartTime) / Steal.StealDuration, 0, 1)
+		progressFill.Size = UDim2.new(prog, 0, 1, 0)
+		progressText.Text = math.floor(prog * 100) .. "%"
+	end)
+	
+	task.spawn(function()
+		local ok = false
+		pcall(function()
+			if not data.useFallback then
+				for _, fn in ipairs(data.hold) do
+					task.spawn(fn)
+				end
+				task.wait(Steal.StealDuration)
+				for _, fn in ipairs(data.trigger) do
+					task.spawn(fn)
+				end
+				ok = true
+			end
+		end)
+		
+		if not ok and fireproximityprompt then
+			pcall(function()
+				fireproximityprompt(prompt)
+				ok = true
+			end)
+		end
+		
+		if not ok then
+			pcall(function()
+				prompt:InputHoldBegin()
+				task.wait(Steal.StealDuration)
+				prompt:InputHoldEnd()
+			end)
+		end
+		
+		task.wait(Steal.StealDuration * 0.3)
+		if Conns.progress then
+			Conns.progress:Disconnect()
+		end
+		resetProgressBar()
+		task.wait(0.05)
+		data.ready = true
+		State.isStealing = false
+	end)
+end
+
+function startAutoSteal()
+	if Conns.autoSteal then return end
+	Conns.autoSteal = RunService.Heartbeat:Connect(function()
+		if not Steal.AutoStealEnabled or State.isStealing then return end
+		local p = findNearestPrompt()
+		if p then
+			executeSteal(p)
+		end
+	end)
+end
+
+function stopAutoSteal()
+	if Conns.autoSteal then
+		Conns.autoSteal:Disconnect()
+		Conns.autoSteal = nil
+	end
+	State.isStealing = false
+	State.lastStealTick = 0
+	Steal.plotCache = {}
+	Steal.plotCacheTime = {}
+	Steal.cachedPrompts = {}
+	resetProgressBar()
+end
+
+-- Entrance Animation
+main.Size = UDim2.new(0, 0, 0, 0)
+main.Position = UDim2.new(0.5, 0, 0.5, 0)
+shadow.Size = UDim2.new(0, 0, 0, 0)
+shadow.Position = UDim2.new(0.5, 0, 0.5, 0)
+
+TweenService:Create(main, TweenInfo.new(0.5, Enum.EasingStyle.Back), {
+	Size = UDim2.new(0, 320, 0, 200),
+	Position = UDim2.new(0.5, -160, 0.5, -100)
+}):Play()
+
+TweenService:Create(shadow, TweenInfo.new(0.5, Enum.EasingStyle.Back), {
+	Size = UDim2.new(0, 326, 0, 206),
+	Position = UDim2.new(0.5, -163, 0.5, -103)
+}):Play()
+
+print("[SR Hub] Loaded successfully!")
